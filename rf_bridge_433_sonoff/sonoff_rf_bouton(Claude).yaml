@@ -1,0 +1,116 @@
+blueprint:
+  name: "Bouton RF 433 (SonoffLAN) → 1 action"
+  description: >
+    **1 automatisation = 1 bouton RF → 1 entité → 1 action.**
+
+    Écoute l'événement `sonoff.remote` du pont
+    `remote.rf_bridge_433_sonoff_100085345d`.
+
+    Après l'ajout d'un nouveau bouton dans eWeLink, redémarrez Home Assistant
+    pour que SonoffLAN le connaisse.
+  domain: automation
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    button_name:
+      name: "Nom du bouton RF"
+      description: >
+        Nom exact du bouton dans eWeLink (majuscules, espaces et tirets compris).
+      selector:
+        text:
+    target_entity:
+      name: "Cible à contrôler"
+      description: "L'entité que ce bouton doit commander."
+      selector:
+        entity:
+          multiple: false
+          filter:
+            - domain:
+                - switch
+                - light
+                - fan
+                - cover
+                - valve
+                - input_boolean
+                - script
+                - scene
+                - automation
+                - button
+                - input_button
+                - climate
+                - media_player
+                - humidifier
+                - siren
+    target_action:
+      name: "Action à exécuter"
+      description: >
+        Allumer/Éteindre/Basculer : appareils (volets et vannes : ouvrir/fermer/basculer).
+        Script, scène, bouton : choisissez « Allumer / Activer ».
+        Automatisation : activer, désactiver ou exécuter ses actions.
+      default: turn_on
+      selector:
+        select:
+          mode: list
+          options:
+            - label: "Allumer / Activer / Lancer / Ouvrir"
+              value: turn_on
+            - label: "Éteindre / Désactiver / Fermer"
+              value: turn_off
+            - label: "Basculer (toggle)"
+              value: toggle
+            - label: "Exécuter les actions (automatisation uniquement)"
+              value: trigger
+
+mode: parallel
+max: 10
+
+triggers:
+  - trigger: event
+    event_type: sonoff.remote
+    event_data:
+      entity_id: remote.rf_bridge_433_sonoff_100085345d
+      name: !input button_name
+
+actions:
+  - variables:
+      target_entity: !input target_entity
+      target_action: !input target_action
+      # Seules les combinaisons listées ici sont autorisées.
+      service: >-
+        {% set d = target_entity.split('.')[0] %}
+        {% set std = {'turn_on': 'turn_on', 'turn_off': 'turn_off', 'toggle': 'toggle'} %}
+        {% set table = {
+          'switch': std, 'light': std, 'fan': std, 'input_boolean': std,
+          'climate': std, 'media_player': std, 'humidifier': std, 'siren': std,
+          'cover': {'turn_on': 'open_cover', 'turn_off': 'close_cover', 'toggle': 'toggle'},
+          'valve': {'turn_on': 'open_valve', 'turn_off': 'close_valve', 'toggle': 'toggle'},
+          'script': {'turn_on': 'turn_on'},
+          'scene': {'turn_on': 'turn_on'},
+          'button': {'turn_on': 'press'},
+          'input_button': {'turn_on': 'press'},
+          'automation': {'turn_on': 'turn_on', 'turn_off': 'turn_off', 'trigger': 'trigger'}
+        } %}
+        {% set s = table.get(d, {}).get(target_action) %}
+        {{ d ~ '.' ~ s if s else '' }}
+
+  - if:
+      - condition: template
+        value_template: >-
+          {{ service == '' or states[target_entity] is none
+             or is_state(target_entity, 'unavailable') }}
+    then:
+      - action: system_log.write
+        data:
+          level: warning
+          message: >-
+            Bouton RF « {{ trigger.event.data.name }} » : rien n'a été exécuté.
+            {% if service == '' %}
+            L'action « {{ target_action }} » n'est pas prise en charge pour {{ target_entity }}.
+            {% else %}
+            {{ target_entity }} est introuvable ou indisponible.
+            {% endif %}
+      - stop: "Action impossible"
+
+  - action: "{{ service }}"
+    target:
+      entity_id: !input target_entity
