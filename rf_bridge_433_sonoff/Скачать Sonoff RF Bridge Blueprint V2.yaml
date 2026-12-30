@@ -1,0 +1,92 @@
+blueprint:
+  name: "Sonoff RF Bridge 433 - Une touche, une action V2"
+  description: >-
+    Déclenche une action sur une seule entité Home Assistant lorsqu'un bouton RF
+    enregistré dans eWeLink est reçu par SonoffLAN. Saisir l'ID de l'entité
+    binary_sensor du bouton, par exemple binary_sensor.100085345d_17.
+    Récepteur fixé à remote.rf_bridge_433_sonoff_100085345d.
+  domain: automation
+  homeassistant:
+    min_version: 2026.12.0
+  input:
+    rf_entity_id:
+      name: "ID bouton RF SONOFF Bridge"
+      description: "ID exact du capteur RF, par exemple binary_sensor.100085345d_17."
+      selector:
+        text: {}
+    target_entity:
+      name: "Entité à contrôler"
+      description: "Choisir une seule entité (switch, light, script, scene, automation, etc.)."
+      selector:
+        entity: {}
+    desired_action:
+      name: "Action à exécuter"
+      description: >-
+        Choisir une action compatible avec l'entité. Démarrer une automatisation
+        exécute ses actions; Activer l'automatisation l'autorise à fonctionner.
+      selector:
+        select:
+          options:
+            - label: "Allumer / Activer (turn_on)"
+              value: "turn_on"
+            - label: "Éteindre / Désactiver (turn_off)"
+              value: "turn_off"
+            - label: "Basculer (toggle)"
+              value: "toggle"
+            - label: "Exécuter le script"
+              value: "run_script"
+            - label: "Activer la scène"
+              value: "activate_scene"
+            - label: "Déclencher les actions de l'automatisation"
+              value: "trigger_automation"
+          mode: dropdown
+variables:
+  rf_entity_id: !input rf_entity_id
+  target_entity: !input target_entity
+  desired_action: !input desired_action
+  target_domain: "{{ target_entity.split('.')[0] }}"
+triggers:
+  - trigger: event
+    event_type: sonoff.remote
+    event_data:
+      entity_id: remote.rf_bridge_433_sonoff_100085345d
+conditions:
+  - condition: template
+    value_template: >-
+      {% set prefix = 'binary_sensor.100085345d_' %}
+      {% set suffix = rf_entity_id[len(prefix):] if rf_entity_id.startswith(prefix) else '' %}
+      {{ suffix.isdigit() and (trigger.event.data.get('command') | int(-1)) == (suffix | int(-2)) }}
+  - condition: template
+    value_template: >-
+      {{ (desired_action in ['turn_on', 'turn_off', 'toggle'] and
+          target_domain not in ['scene', 'script'] and
+          (target_domain != 'automation' or desired_action != 'toggle'))
+         or (desired_action == 'run_script' and target_domain == 'script')
+         or (desired_action == 'activate_scene' and target_domain == 'scene')
+         or (desired_action == 'trigger_automation' and target_domain == 'automation') }}
+actions:
+  - choose:
+      - conditions: "{{ desired_action == 'run_script' }}"
+        sequence:
+          - action: script.turn_on
+            target:
+              entity_id: "{{ target_entity }}"
+      - conditions: "{{ desired_action == 'activate_scene' }}"
+        sequence:
+          - action: scene.turn_on
+            target:
+              entity_id: "{{ target_entity }}"
+      - conditions: "{{ desired_action == 'trigger_automation' }}"
+        sequence:
+          - action: automation.trigger
+            target:
+              entity_id: "{{ target_entity }}"
+            data:
+              skip_condition: false
+    default:
+      - action: "{{ 'homeassistant.' ~ desired_action }}"
+        target:
+          entity_id: "{{ target_entity }}"
+mode: queued
+max: 10
+max_exceeded: warning
